@@ -262,6 +262,25 @@ services:
         limits:
           memory: 1g
 
+  # ── Recyclarr ──────────────────────────────────────────────────
+  # One-shot Trash Guides synchronizer for Radarr and Sonarr.
+  recyclarr:
+    image: ${RECYCLARR_IMAGE:-ghcr.io/recyclarr/recyclarr:latest}
+    container_name: recyclarr
+    profiles: ["recyclarr"]
+    networks:
+      - media-network
+    environment:
+      - TZ=${TZ:-UTC}
+    depends_on:
+      radarr:
+        condition: service_healthy
+      sonarr:
+        condition: service_healthy
+    volumes:
+      - "${CONFIG_DIR}/recyclarr:/config"
+    command: ["sync"]
+
   # ── Bazarr ─────────────────────────────────────────────────────
   # Subtitle management companion for Sonarr and Radarr.
   # Bazarr writes subtitle sidecars beside the media under /data/media.

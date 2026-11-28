@@ -513,6 +513,7 @@ cd /root/torbox-media-center/torbox-media-server
 ./manage.sh update       # pull current latest stable tags and rebuild Decypharr
 ./manage.sh logs sonarr
 ./manage.sh logs radarr
+./manage.sh recyclarr-sync
 ./manage.sh keys
 ./manage.sh keys --show-secrets
 ```
@@ -731,6 +732,40 @@ bash setup.sh
 The rerun merges the Usenet block into Decypharr's existing configuration,
 refreshes the SABnzbd client credentials, and preserves the TorBox mount,
 arr databases, media-server database, and other settings.
+
+### Optional Recyclarr Trash Guides synchronization
+
+Recyclarr can apply the maintained Trash Guides quality definitions, quality
+profiles, and custom formats to the existing Radarr and Sonarr services. The
+installer generates a private configuration using the internal Compose URLs
+and the existing *arr API keys. The default templates target 1080p Bluray/Web
+profiles.
+
+Enable it on a new install with:
+
+```bash
+TORBOX_ENABLE_RECYCLARR=true bash setup.sh --yes
+```
+
+Enable it on an existing installation by rerunning the installer from the
+source checkout. Existing keys and databases are preserved:
+
+```bash
+TORBOX_INSTALL_DIR=/root/torbox-media-center/torbox-media-server \
+TORBOX_ENABLE_RECYCLARR=true \
+bash setup.sh --yes
+```
+
+Apply the configuration whenever you want with:
+
+```bash
+cd /root/torbox-media-center/torbox-media-server
+./manage.sh recyclarr-sync
+```
+
+The generated file is `configs/recyclarr/recyclarr.yml`. Edit it to switch to
+UHD or add further Trash Guides templates, then run `./manage.sh recyclarr-sync`
+again. Recyclarr runs as a one-shot job and does not store media files.
 
 ### Example: Requesting Your First Movie
 
@@ -1033,6 +1068,7 @@ cd torbox-media-server/
 ./manage.sh logs suggestarr  # View recommendation automation logs (when enabled)
 ./manage.sh pull      # Pull latest stable images without restarting
 ./manage.sh update    # Pull latest stable images and restart
+./manage.sh recyclarr-sync # Apply Trash Guides profiles and custom formats
 ./manage.sh down      # Stop and remove containers
 ./manage.sh urls      # Show all service URLs
 ./manage.sh keys      # Show API keys (use with care)
@@ -1089,6 +1125,7 @@ torbox-media-server/
 │   ├── radarr/config.xml            # Pre-seeded API key & auth settings
 │   ├── sonarr/config.xml            # Pre-seeded API key & auth settings
 │   ├── bazarr/config.yaml           # Pre-seeded API key and *arr connections
+│   ├── recyclarr/recyclarr.yml      # Trash Guides synchronization config
 │   ├── seerr/
 │   └── plex/ or jellyfin/
 └── data/
