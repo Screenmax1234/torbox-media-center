@@ -265,7 +265,7 @@ services:
   # ── Recyclarr ──────────────────────────────────────────────────
   # One-shot Trash Guides synchronizer for Radarr and Sonarr.
   recyclarr:
-    image: ${RECYCLARR_IMAGE:-ghcr.io/recyclarr/recyclarr:latest}
+    image: ${RECYCLARR_IMAGE:-ghcr.io/recyclarr/recyclarr:8}
     container_name: recyclarr
     profiles: ["recyclarr"]
     networks:

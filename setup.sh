@@ -74,7 +74,7 @@ LISTSEERR_ENCRYPTION_KEY=""
 
 # Optional Recyclarr Trash Guides synchronizer.
 RECYCLARR_ENABLED=false
-RECYCLARR_IMAGE="ghcr.io/recyclarr/recyclarr:latest"
+RECYCLARR_IMAGE="ghcr.io/recyclarr/recyclarr:8"
 
 trap 'cleanup_on_interrupt' INT TERM
 
@@ -1005,7 +1005,7 @@ gather_recyclarr_config() {
         1|true|yes|y) RECYCLARR_ENABLED=true ;;
         *) RECYCLARR_ENABLED=false ;;
     esac
-    RECYCLARR_IMAGE="${TORBOX_RECYCLARR_IMAGE:-${EXISTING_RECYCLARR_IMAGE:-ghcr.io/recyclarr/recyclarr:latest}}"
+    RECYCLARR_IMAGE="${TORBOX_RECYCLARR_IMAGE:-${EXISTING_RECYCLARR_IMAGE:-ghcr.io/recyclarr/recyclarr:8}}"
 }
 
 gather_config() {
@@ -1919,7 +1919,7 @@ LISTSEERR_IMAGE="${LISTSEERR_IMAGE:-ghcr.io/guillevc/listseerr:latest}"
 LISTSEERR_LOG_LEVEL="${LISTSEERR_LOG_LEVEL:-info}"
 LISTSEERR_ENCRYPTION_KEY="${LISTSEERR_ENCRYPTION_KEY:-}"
 RECYCLARR_ENABLED="${RECYCLARR_ENABLED:-false}"
-RECYCLARR_IMAGE="${RECYCLARR_IMAGE:-ghcr.io/recyclarr/recyclarr:latest}"
+RECYCLARR_IMAGE="${RECYCLARR_IMAGE:-ghcr.io/recyclarr/recyclarr:8}"
 ENV_EOF
 
     if [[ "${SILO_ENABLED:-false}" == "true" ]]; then
