@@ -268,6 +268,7 @@ services:
     image: ${RECYCLARR_IMAGE:-ghcr.io/recyclarr/recyclarr:8}
     container_name: recyclarr
     profiles: ["recyclarr"]
+    user: "${PUID:-1000}:${PGID:-1000}"
     networks:
       - media-network
     environment:
