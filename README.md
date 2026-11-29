@@ -772,7 +772,10 @@ The import moves the prior active YAML into a private `profile-backup.*`
 directory under `configs/recyclarr` and loads the new `recyclarr.yml`. It
 recreates only the Recyclarr container to load the configuration. Use
 `./manage.sh recyclarr-sync --preview` to check later edits before syncing.
-Re-running the import regenerates the file from the current catalog.
+Pass template IDs to import a selection, for example
+`./manage.sh recyclarr-import-profiles hd-bluray-web sonarr-web-1080p`.
+An import without IDs uses the full catalog. To list IDs, run
+`docker compose exec recyclarr recyclarr config list templates`.
 
 ### Example: Requesting Your First Movie
 

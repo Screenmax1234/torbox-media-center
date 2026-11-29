@@ -2377,17 +2377,27 @@ recyclarr_import_profiles() (
     compose_cmd exec -T recyclarr sh -c 'wget -qO- -T 30 \
         --header="Authorization: Bearer $RECYCLARR_API_KEY" \
         http://127.0.0.1:7982/api/v1/config-templates' |
-        RADARR_KEY="$radarr_key" SONARR_KEY="$sonarr_key" jq -er '
-            def profiles($service):
-                [.items[] | select(.service == $service) | .profileTrashId
-                    | select(type == "string" and test("^[a-f0-9]{32}$"))] | unique
-                | if length == 0 then error("No official profiles for " + $service) else . end;
+        RADARR_KEY="$radarr_key" SONARR_KEY="$sonarr_key" jq -er --args '
+            def profiles($catalog; $requested):
+                if $requested == [] then $catalog
+                else [ $requested[] as $id |
+                    ($catalog | map(select(.id == $id))) as $matches |
+                    if ($matches | length) == 1 then $matches[0]
+                    else error("Unknown or ambiguous Recyclarr template: " + $id) end ]
+                end;
             def instance($service; $port; $key; $definition):
+                [ .[] | select(.service == $service) | .profileTrashId ] | unique |
+                select(length > 0) |
                 "\($service):\n  \($service):\n    base_url: http://\($service):\($port)\n    api_key: \($key|@json)\n    quality_definition:\n      type: \($definition)\n    quality_profiles:",
-                (profiles($service)[] | "      - trash_id: \(.)");
-            instance("radarr"; 7878; env.RADARR_KEY; "movie"),
-            instance("sonarr"; 8989; env.SONARR_KEY; "series")
-        ' >"$pending"
+                (.[] | "      - trash_id: \(.)");
+            profiles(.items; $ARGS.positional) |
+            if length == 0 then error("No official Recyclarr templates returned")
+            elif all(.[]; (.service == "radarr" or .service == "sonarr") and
+                (.profileTrashId | type == "string" and test("^[a-f0-9]{32}$"))) then .
+            else error("Invalid profile data in the Recyclarr catalog") end |
+            (instance("radarr"; 7878; env.RADARR_KEY; "movie"),
+             instance("sonarr"; 8989; env.SONARR_KEY; "series"))
+        ' -- "$@" >"$pending"
 
     local uid gid
     uid="$(env_val PUID || true)"
@@ -2463,7 +2473,7 @@ show_help() {
     echo "  pull        Pull published images (Decypharr is built locally)"
     echo "  update      Pull published images, rebuild Decypharr, and restart"
     echo "  recyclarr-sync  Apply Trash Guides profiles and custom formats"
-    echo "  recyclarr-import-profiles  Back up current YAML, import official profiles, and preview"
+    echo "  recyclarr-import-profiles [template-id ...]  Import selected profiles and preview (default: all)"
     echo "  down        Stop and remove containers"
     echo "  urls        Show all service URLs"
     echo "  keys        Show API keys"
@@ -2710,7 +2720,7 @@ case "${1:-help}" in
         compose_cmd exec -T recyclarr recyclarr sync "${@:2}"
         ;;
     recyclarr-import-profiles)
-        recyclarr_import_profiles
+        recyclarr_import_profiles "${@:2}"
         ;;
     down)
         echo -e "${RED}Stopping and removing containers...${NC}"
