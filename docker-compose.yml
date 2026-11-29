@@ -263,16 +263,20 @@ services:
           memory: 1g
 
   # ── Recyclarr ──────────────────────────────────────────────────
-  # One-shot Trash Guides synchronizer for Radarr and Sonarr.
+  # Persistent Recyclarr 9 server for Trash Guides synchronization.
   recyclarr:
-    image: ${RECYCLARR_IMAGE:-ghcr.io/recyclarr/recyclarr:8}
+    image: ${RECYCLARR_IMAGE:-ghcr.io/recyclarr/recyclarr:9}
     container_name: recyclarr
     profiles: ["recyclarr"]
     user: "${PUID:-1000}:${PGID:-1000}"
+    restart: unless-stopped
     networks:
       - media-network
     environment:
       - TZ=${TZ:-UTC}
+      - RECYCLARR_API_KEY=${RECYCLARR_API_KEY}
+    ports:
+      - "7982:7982"
     depends_on:
       radarr:
         condition: service_healthy
@@ -280,7 +284,6 @@ services:
         condition: service_healthy
     volumes:
       - "${CONFIG_DIR}/recyclarr:/config"
-    command: ["sync"]
 
   # ── Bazarr ─────────────────────────────────────────────────────
   # Subtitle management companion for Sonarr and Radarr.

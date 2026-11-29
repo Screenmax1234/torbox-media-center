@@ -737,10 +737,10 @@ arr databases, media-server database, and other settings.
 
 Recyclarr can apply the maintained Trash Guides quality definitions, quality
 profiles, and custom formats to the existing Radarr and Sonarr services. The
-installer asks Recyclarr 8 for every official Radarr and Sonarr template at
-sync time, so UHD and future guide profiles are included automatically. It
-generates a private configuration using the internal Compose URLs and the
-existing *arr API keys.
+installer runs Recyclarr 9 as a persistent server and asks it for every
+official Radarr and Sonarr template at sync time, so UHD and future guide
+profiles are included automatically. It generates a private configuration
+using the internal Compose URLs and the existing *arr API keys.
 
 Enable it on a new install with:
 
@@ -764,8 +764,9 @@ cd /root/torbox-media-center/torbox-media-server
 ./manage.sh recyclarr-sync
 ```
 
-The generated files are under `configs/recyclarr/configs/`. Recyclarr runs as a
-one-shot job and does not store media files. Delete the file
+The generated files are under `configs/recyclarr/configs/`. Recyclarr 9 also
+exposes its HTTP API on port `7982`. It does not provide a traditional browser
+profile editor. Delete the file
 `configs/recyclarr/.all-templates-generated` and run the sync again if you want
 to regenerate the complete template set after a future Recyclarr update.
 

@@ -74,7 +74,8 @@ LISTSEERR_ENCRYPTION_KEY=""
 
 # Optional Recyclarr Trash Guides synchronizer.
 RECYCLARR_ENABLED=false
-RECYCLARR_IMAGE="ghcr.io/recyclarr/recyclarr:8"
+RECYCLARR_IMAGE="ghcr.io/recyclarr/recyclarr:9"
+RECYCLARR_API_KEY=""
 
 trap 'cleanup_on_interrupt' INT TERM
 
@@ -998,14 +999,16 @@ gather_listseerr_config() {
 }
 
 # Recyclarr is intentionally opt-in. Its configuration is generated from the
-# existing *arr API keys and the container runs as a one-shot sync job.
+# existing *arr API keys and the container runs as a persistent Recyclarr 9 server.
 gather_recyclarr_config() {
     local enabled="${TORBOX_ENABLE_RECYCLARR:-${EXISTING_RECYCLARR_ENABLED:-}}"
     case "${enabled,,}" in
         1|true|yes|y) RECYCLARR_ENABLED=true ;;
         *) RECYCLARR_ENABLED=false ;;
     esac
-    RECYCLARR_IMAGE="${TORBOX_RECYCLARR_IMAGE:-${EXISTING_RECYCLARR_IMAGE:-ghcr.io/recyclarr/recyclarr:8}}"
+    RECYCLARR_IMAGE="${TORBOX_RECYCLARR_IMAGE:-${EXISTING_RECYCLARR_IMAGE:-ghcr.io/recyclarr/recyclarr:9}}"
+    RECYCLARR_API_KEY="${TORBOX_RECYCLARR_API_KEY:-${EXISTING_RECYCLARR_API_KEY:-}}"
+    [[ -n "$RECYCLARR_API_KEY" ]] || RECYCLARR_API_KEY="$(generate_api_key)"
 }
 
 gather_config() {
@@ -1919,7 +1922,8 @@ LISTSEERR_IMAGE="${LISTSEERR_IMAGE:-ghcr.io/guillevc/listseerr:latest}"
 LISTSEERR_LOG_LEVEL="${LISTSEERR_LOG_LEVEL:-info}"
 LISTSEERR_ENCRYPTION_KEY="${LISTSEERR_ENCRYPTION_KEY:-}"
 RECYCLARR_ENABLED="${RECYCLARR_ENABLED:-false}"
-RECYCLARR_IMAGE="${RECYCLARR_IMAGE:-ghcr.io/recyclarr/recyclarr:8}"
+RECYCLARR_IMAGE="${RECYCLARR_IMAGE:-ghcr.io/recyclarr/recyclarr:9}"
+RECYCLARR_API_KEY="${RECYCLARR_API_KEY}"
 ENV_EOF
 
     if [[ "${SILO_ENABLED:-false}" == "true" ]]; then
@@ -2046,7 +2050,7 @@ ENV_EOF
     log_info "Environment file written (profile: ${compose_profile})."
 }
 
-# Prepare the Recyclarr configuration directory. Recyclarr 8 generates its
+# Prepare the Recyclarr configuration directory. Recyclarr 9 generates its
 # built-in Trash Guides files with `config create`, so the management command
 # performs that step on the first sync.
 generate_recyclarr_config() {
@@ -2371,12 +2375,12 @@ recyclarr_sync() {
                     [[ -n "$template_id" ]] && template_args+=( -t "$template_id" )
                     ;;
             esac
-        done < <(compose_cmd run --rm recyclarr config list templates --raw)
+        done < <(compose_cmd exec -T recyclarr recyclarr config list templates --raw)
         if [[ ${#template_args[@]} -eq 0 ]]; then
             echo -e "${RED}No Radarr or Sonarr Recyclarr templates were returned.${NC}" >&2
             return 1
         fi
-        compose_cmd run --rm recyclarr config create "${template_args[@]}" -f
+        compose_cmd exec -T recyclarr recyclarr config create "${template_args[@]}" -f
     fi
 
     radarr_key="$(env_val RADARR_API_KEY)"
@@ -2389,7 +2393,7 @@ recyclarr_sync() {
                 sed -i -E "s#^([[:space:]]*base_url:).*#\\1 http://sonarr:8989#; s#^([[:space:]]*api_key:).*#\\1 ${sonarr_key}#" "$file"
         fi
     done
-    compose_cmd run --rm recyclarr sync
+    compose_cmd exec -T recyclarr recyclarr sync
     touch "$marker"
 }
 MANAGE_INLINE
@@ -4133,6 +4137,7 @@ EXISTING_NZBHYDRA_PORT=""
 EXISTING_NZBHYDRA_IMAGE=""
 EXISTING_RECYCLARR_ENABLED=""
 EXISTING_RECYCLARR_IMAGE=""
+EXISTING_RECYCLARR_API_KEY=""
 EXISTING_CONFIG_DIR=""
 EXISTING_DATA_DIR=""
 
@@ -4207,6 +4212,7 @@ check_existing_installation() {
         EXISTING_LISTSEERR_ENCRYPTION_KEY="$(env_val LISTSEERR_ENCRYPTION_KEY)" || true
         EXISTING_RECYCLARR_ENABLED="$(env_val RECYCLARR_ENABLED)" || true
         EXISTING_RECYCLARR_IMAGE="$(env_val RECYCLARR_IMAGE)" || true
+        EXISTING_RECYCLARR_API_KEY="$(env_val RECYCLARR_API_KEY)" || true
         EXISTING_SILO_SECRET_KEY="$(env_val SILO_SECRET_KEY)" || true
         EXISTING_SILO_PUID="$(env_val SILO_PUID)" || true
         EXISTING_SILO_PGID="$(env_val SILO_PGID)" || true
@@ -4326,6 +4332,7 @@ check_existing_installation() {
             EXISTING_LISTSEERR_ENCRYPTION_KEY=$(grep '^LISTSEERR_ENCRYPTION_KEY=' "${ENV_FILE}" 2>/dev/null | cut -d= -f2- | tr -d '"' | tr -d "'") || true
             EXISTING_RECYCLARR_ENABLED=$(grep '^RECYCLARR_ENABLED=' "${ENV_FILE}" 2>/dev/null | cut -d= -f2- | tr -d '"' | tr -d "'") || true
             EXISTING_RECYCLARR_IMAGE=$(grep '^RECYCLARR_IMAGE=' "${ENV_FILE}" 2>/dev/null | cut -d= -f2- | tr -d '"' | tr -d "'") || true
+            EXISTING_RECYCLARR_API_KEY=$(grep '^RECYCLARR_API_KEY=' "${ENV_FILE}" 2>/dev/null | cut -d= -f2- | tr -d '"' | tr -d "'") || true
             EXISTING_SILO_SECRET_KEY=$(grep '^SILO_SECRET_KEY=' "${ENV_FILE}" 2>/dev/null | cut -d= -f2- | tr -d '"' | tr -d "'") || true
             EXISTING_SILO_PUID=$(grep '^SILO_PUID=' "${ENV_FILE}" 2>/dev/null | cut -d= -f2- | tr -d '"' | tr -d "'") || true
             EXISTING_SILO_PGID=$(grep '^SILO_PGID=' "${ENV_FILE}" 2>/dev/null | cut -d= -f2- | tr -d '"' | tr -d "'") || true
@@ -4565,7 +4572,7 @@ main() {
         echo "  5. Start Docker containers:"
         echo "     decypharr, prowlarr, byparr, radarr, sonarr, bazarr, seerr, ${MEDIA_SERVER}"
         [[ "${AIOSTREAMS_ENABLED:-false}" == "true" ]] && echo "     aiostreams (optional Usenet service)"
-        [[ "${RECYCLARR_ENABLED:-false}" == "true" ]] && echo "     recyclarr (one-shot Trash Guides sync)"
+        [[ "${RECYCLARR_ENABLED:-false}" == "true" ]] && echo "     recyclarr (persistent Trash Guides server)"
         echo ""
         echo "  6. Auto-configure via API (download clients, root folders, naming, etc.)"
         echo ""
