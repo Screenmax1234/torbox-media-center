@@ -2355,30 +2355,42 @@ recyclarr_sync() {
     local config_dir="${SCRIPT_DIR}/configs/recyclarr"
     local legacy="${config_dir}/recyclarr.yml"
     local generated_dir="${config_dir}/configs"
-    local radarr_key sonarr_key file
+    local marker="${config_dir}/.all-templates-generated"
+    local radarr_key sonarr_key file service template_id template_profile
+    local -a template_args=()
 
     mkdir -p "${config_dir}"
     if [[ -f "$legacy" ]] && grep -q 'template:' "$legacy"; then
         mv "$legacy" "${legacy}.legacy.$(date +%Y%m%d_%H%M%S)"
     fi
-    if ! compgen -G "${generated_dir}/*.yml" >/dev/null 2>&1; then
-        compose_cmd run --rm recyclarr config create -t hd-bluray-web -t web-1080p -f
+    if [[ ! -f "$marker" ]]; then
+        rm -f "${generated_dir}"/*.yml
+        while IFS=$'\t' read -r service template_id template_profile; do
+            case "${service,,}" in
+                radarr|sonarr)
+                    [[ -n "$template_id" ]] && template_args+=( -t "$template_id" )
+                    ;;
+            esac
+        done < <(compose_cmd run --rm recyclarr config list templates --raw)
+        if [[ ${#template_args[@]} -eq 0 ]]; then
+            echo -e "${RED}No Radarr or Sonarr Recyclarr templates were returned.${NC}" >&2
+            return 1
+        fi
+        compose_cmd run --rm recyclarr config create "${template_args[@]}" -f
     fi
 
     radarr_key="$(env_val RADARR_API_KEY)"
     sonarr_key="$(env_val SONARR_API_KEY)"
     for file in "${generated_dir}"/*.yml; do
         [[ -f "$file" ]] || continue
-        case "$(basename "$file")" in
-            *hd-bluray-web*)
+        if grep -q '^radarr:' "$file"; then
                 sed -i -E "s#^([[:space:]]*base_url:).*#\\1 http://radarr:7878#; s#^([[:space:]]*api_key:).*#\\1 ${radarr_key}#" "$file"
-                ;;
-            *web-1080p*)
+        elif grep -q '^sonarr:' "$file"; then
                 sed -i -E "s#^([[:space:]]*base_url:).*#\\1 http://sonarr:8989#; s#^([[:space:]]*api_key:).*#\\1 ${sonarr_key}#" "$file"
-                ;;
-        esac
+        fi
     done
     compose_cmd run --rm recyclarr sync
+    touch "$marker"
 }
 MANAGE_INLINE
 

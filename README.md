@@ -737,9 +737,10 @@ arr databases, media-server database, and other settings.
 
 Recyclarr can apply the maintained Trash Guides quality definitions, quality
 profiles, and custom formats to the existing Radarr and Sonarr services. The
-installer generates a private configuration using the internal Compose URLs
-and the existing *arr API keys. The default templates target 1080p Bluray/Web
-profiles.
+installer asks Recyclarr 8 for every official Radarr and Sonarr template at
+sync time, so UHD and future guide profiles are included automatically. It
+generates a private configuration using the internal Compose URLs and the
+existing *arr API keys.
 
 Enable it on a new install with:
 
@@ -763,9 +764,10 @@ cd /root/torbox-media-center/torbox-media-server
 ./manage.sh recyclarr-sync
 ```
 
-The generated file is `configs/recyclarr/recyclarr.yml`. Edit it to switch to
-UHD or add further Trash Guides templates, then run `./manage.sh recyclarr-sync`
-again. Recyclarr runs as a one-shot job and does not store media files.
+The generated files are under `configs/recyclarr/configs/`. Recyclarr runs as a
+one-shot job and does not store media files. Delete the file
+`configs/recyclarr/.all-templates-generated` and run the sync again if you want
+to regenerate the complete template set after a future Recyclarr update.
 
 ### Example: Requesting Your First Movie
 
