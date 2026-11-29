@@ -2355,47 +2355,59 @@ compose_cmd() {
     (cd "${SCRIPT_DIR}" && exec "${COMPOSE_CMD[@]}" --env-file "${ENV_FILE}" "$@")
 }
 
-recyclarr_sync() {
-    local config_dir="${SCRIPT_DIR}/configs/recyclarr"
-    local legacy="${config_dir}/recyclarr.yml"
-    local generated_dir="${config_dir}/configs"
-    local marker="${config_dir}/.all-templates-generated"
-    local radarr_key sonarr_key file service template_id template_profile
-    local -a template_args=()
-
-    mkdir -p "${config_dir}"
-    if [[ -f "$legacy" ]] && grep -q 'template:' "$legacy"; then
-        mv "$legacy" "${legacy}.legacy.$(date +%Y%m%d_%H%M%S)"
+recyclarr_import_profiles() (
+    local config_dir radarr_key sonarr_key backup pending file owner
+    config_dir="$(env_val CONFIG_DIR || true)"
+    radarr_key="$(env_val RADARR_API_KEY || true)"
+    sonarr_key="$(env_val SONARR_API_KEY || true)"
+    if [[ -z "$config_dir" || ! -d "$config_dir/recyclarr" || ! "$radarr_key" =~ ^[[:xdigit:]]{32}$ || ! "$sonarr_key" =~ ^[[:xdigit:]]{32}$ ]]; then
+        log_warn 'Check CONFIG_DIR and the Radarr/Sonarr API keys in the installed .env.'
+        return 1
     fi
-    if [[ ! -f "$marker" ]]; then
-        rm -f "${generated_dir}"/*.yml
-        while IFS=$'\t' read -r service template_id template_profile; do
-            case "${service,,}" in
-                radarr|sonarr)
-                    [[ -n "$template_id" ]] && template_args+=( -t "$template_id" )
-                    ;;
-            esac
-        done < <(compose_cmd exec -T recyclarr recyclarr config list templates --raw)
-        if [[ ${#template_args[@]} -eq 0 ]]; then
-            echo -e "${RED}No Radarr or Sonarr Recyclarr templates were returned.${NC}" >&2
-            return 1
-        fi
-        compose_cmd exec -T recyclarr recyclarr config create "${template_args[@]}" -f
+    config_dir+='/recyclarr'
+    if ! command -v jq >/dev/null; then
+        log_warn 'Importing Recyclarr profiles requires jq.'
+        return 1
     fi
 
-    radarr_key="$(env_val RADARR_API_KEY)"
-    sonarr_key="$(env_val SONARR_API_KEY)"
-    for file in "${generated_dir}"/*.yml; do
+    umask 077
+    pending=$(mktemp "${config_dir}/.profiles.XXXXXX")
+    trap 'rm -f -- "$pending"' EXIT
+    # Recyclarr v9 exposes official profile IDs through its authenticated API.
+    compose_cmd exec -T recyclarr sh -c 'wget -qO- -T 30 \
+        --header="Authorization: Bearer $RECYCLARR_API_KEY" \
+        http://127.0.0.1:7982/api/v1/config-templates' |
+        RADARR_KEY="$radarr_key" SONARR_KEY="$sonarr_key" jq -er '
+            def profiles($service):
+                [.items[] | select(.service == $service) | .profileTrashId
+                    | select(type == "string" and test("^[a-f0-9]{32}$"))] | unique
+                | if length == 0 then error("No official profiles for " + $service) else . end;
+            def instance($service; $port; $key; $definition):
+                "\($service):\n  \($service):\n    base_url: http://\($service):\($port)\n    api_key: \($key|@json)\n    quality_definition:\n      type: \($definition)\n    quality_profiles:",
+                (profiles($service)[] | "      - trash_id: \(.)");
+            instance("radarr"; 7878; env.RADARR_KEY; "movie"),
+            instance("sonarr"; 8989; env.SONARR_KEY; "series")
+        ' >"$pending"
+
+    local uid gid
+    uid="$(env_val PUID || true)"
+    gid="$(env_val PGID || true)"
+    owner="${uid:-1000}:${gid:-1000}"
+    if [[ "$owner" != "$(id -u):$(id -g)" ]]; then
+        chown "$owner" "$pending" || sudo chown "$owner" "$pending"
+    fi
+
+    backup=$(mktemp -d "${config_dir}/profile-backup.XXXXXX")
+    mkdir "$backup/configs"
+    echo "Previous Recyclarr files are backed up in $backup"
+    for file in "$config_dir"/recyclarr.{yml,yaml} "$config_dir"/configs/*.{yml,yaml}; do
         [[ -f "$file" ]] || continue
-        if grep -q '^radarr:' "$file"; then
-                sed -i -E "s#^([[:space:]]*base_url:).*#\\1 http://radarr:7878#; s#^([[:space:]]*api_key:).*#\\1 ${radarr_key}#" "$file"
-        elif grep -q '^sonarr:' "$file"; then
-                sed -i -E "s#^([[:space:]]*base_url:).*#\\1 http://sonarr:8989#; s#^([[:space:]]*api_key:).*#\\1 ${sonarr_key}#" "$file"
-        fi
+        mv -- "$file" "$backup/${file#"$config_dir/"}"
     done
-    compose_cmd exec -T recyclarr recyclarr sync
-    touch "$marker"
-}
+    mv -- "$pending" "$config_dir/recyclarr.yml"
+    compose_cmd up -d --no-deps --force-recreate --wait --wait-timeout 300 recyclarr
+    compose_cmd exec -T recyclarr recyclarr sync --preview
+)
 MANAGE_INLINE
 
     cat >>"${INSTALL_DIR}/manage.sh" <<'MANAGE_EOF'
@@ -2451,6 +2463,7 @@ show_help() {
     echo "  pull        Pull published images (Decypharr is built locally)"
     echo "  update      Pull published images, rebuild Decypharr, and restart"
     echo "  recyclarr-sync  Apply Trash Guides profiles and custom formats"
+    echo "  recyclarr-import-profiles  Back up current YAML, import official profiles, and preview"
     echo "  down        Stop and remove containers"
     echo "  urls        Show all service URLs"
     echo "  keys        Show API keys"
@@ -2694,7 +2707,10 @@ case "${1:-help}" in
         ;;
     recyclarr-sync)
         echo -e "${GREEN}Applying Trash Guides settings to Radarr and Sonarr...${NC}"
-        recyclarr_sync
+        compose_cmd exec -T recyclarr recyclarr sync "${@:2}"
+        ;;
+    recyclarr-import-profiles)
+        recyclarr_import_profiles
         ;;
     down)
         echo -e "${RED}Stopping and removing containers...${NC}"

@@ -737,13 +737,14 @@ arr databases, media-server database, and other settings.
 
 Recyclarr can apply the maintained Trash Guides quality definitions, quality
 profiles, and custom formats to the existing Radarr and Sonarr services. The
-installer runs Recyclarr 9 as a persistent server and asks it for every
-official Radarr and Sonarr template at sync time, so UHD and future guide
-profiles are included automatically. It generates a private configuration
-using the internal Compose URLs and the existing *arr API keys.
+installer runs Recyclarr 9 as a persistent server. The profile import command
+fetches the official catalog, including UHD profiles, and writes one instance
+per Arr server using the existing API keys. It uses the guide's default custom
+formats and scores for each profile, with the shared `movie` and `series`
+quality definitions.
 
 Recyclarr 9 has no page at `/`. Open `http://SERVER-IP:7982/scalar/` for its
-API reference. Health and metrics are available on `http://SERVER-IP:7983`.
+API reference.
 
 Enable it on a new install with:
 
@@ -760,18 +761,18 @@ TORBOX_ENABLE_RECYCLARR=true \
 bash setup.sh --yes
 ```
 
-Apply the configuration whenever you want with:
+Import and preview the profiles, then apply them:
 
 ```bash
 cd /root/torbox-media-center/torbox-media-server
-./manage.sh recyclarr-sync
+./manage.sh recyclarr-import-profiles && ./manage.sh recyclarr-sync
 ```
 
-The generated files are under `configs/recyclarr/configs/`. Recyclarr 9 also
-exposes its HTTP API on port `7982`. It does not provide a traditional browser
-profile editor. Delete the file
-`configs/recyclarr/.all-templates-generated` and run the sync again if you want
-to regenerate the complete template set after a future Recyclarr update.
+The import moves the prior active YAML into a private `profile-backup.*`
+directory under `configs/recyclarr` and loads the new `recyclarr.yml`. It
+recreates only the Recyclarr container to load the configuration. Use
+`./manage.sh recyclarr-sync --preview` to check later edits before syncing.
+Re-running the import regenerates the file from the current catalog.
 
 ### Example: Requesting Your First Movie
 
