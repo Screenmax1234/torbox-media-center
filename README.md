@@ -742,6 +742,9 @@ official Radarr and Sonarr template at sync time, so UHD and future guide
 profiles are included automatically. It generates a private configuration
 using the internal Compose URLs and the existing *arr API keys.
 
+Recyclarr 9 has no page at `/`. Open `http://SERVER-IP:7982/scalar/` for its
+API reference. Health and metrics are available on `http://SERVER-IP:7983`.
+
 Enable it on a new install with:
 
 ```bash
