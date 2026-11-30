@@ -253,6 +253,14 @@ arr_client() {
     curl -sf -X POST -H 'Content-Type: application/json' -H "X-Api-Key: $key" "$url/api/v3/downloadclient?forceSave=true" -d "$payload" -o /dev/null
 }
 
+arr_root_folder() {
+    local url="$1" key="$2" path="$3" existing
+    existing="$(curl -sf -H "X-Api-Key: $key" "$url/api/v3/rootfolder" 2>/dev/null || true)"
+    echo "$existing" | jq -e --arg path "$path" '.[] | select(.path == $path)' >/dev/null 2>&1 && return 0
+    curl -sf -X POST -H 'Content-Type: application/json' -H "X-Api-Key: $key" \
+        "$url/api/v3/rootfolder" -d "$(jq -cn --arg path "$path" '{path:$path}')" -o /dev/null
+}
+
 prowlarr_apps() {
     local key="$1" existing
     existing="$(curl -sf -H "X-Api-Key: $key" http://127.0.0.1:9696/api/v1/applications 2>/dev/null || true)"
@@ -314,6 +322,8 @@ main() {
     BAZARR_KEY="$BAZARR_API_KEY"
     arr_client http://127.0.0.1:7878 "$RADARR_KEY" movieCategory radarr
     arr_client http://127.0.0.1:8989 "$SONARR_KEY" tvCategory sonarr
+    arr_root_folder http://127.0.0.1:7878 "$RADARR_KEY" /data/media/movies
+    arr_root_folder http://127.0.0.1:8989 "$SONARR_KEY" /data/media/tv
     prowlarr_apps "$PROWLARR_KEY"
     configure_bazarr
     configure_silo
