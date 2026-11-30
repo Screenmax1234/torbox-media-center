@@ -1,173 +1,243 @@
 #!/usr/bin/env bash
-# Install the existing TorBox/*arr/Silo stack and add InfiniDysk 2.x.
-# Provider credentials are supplied through INFINIDYSK_PROVIDERS_JSON or entered
-# in the InfiniDysk UI after the first start.
+# Standalone InfiniDysk v2 stack. Installs only InfiniDysk, Radarr, Sonarr, Prowlarr and Silo.
 set -Eeuo pipefail
 umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INSTALL_DIR="${TORBOX_INSTALL_DIR:-${SCRIPT_DIR}/torbox-media-server}"
-COMPOSE_OVERLAY="${INSTALL_DIR}/docker-compose.infinidysk.yml"
+INSTALL_DIR="${INFINIDYSK_INSTALL_DIR:-${SCRIPT_DIR}/infinidysk-media}"
+CONFIG_DIR="${INFINIDYSK_CONFIG_DIR:-${INSTALL_DIR}/configs}"
+DATA_DIR="${INFINIDYSK_DATA_DIR:-${INSTALL_DIR}/data}"
+WORK_DIR="${INFINIDYSK_WORK_DIR:-${INSTALL_DIR}/silo-work}"
+HOST_MOUNT_PARENT="${INFINIDYSK_HOST_MOUNT_PARENT:-/mnt}"
 ENV_FILE="${INSTALL_DIR}/.env"
+COMPOSE_FILE="${INSTALL_DIR}/docker-compose.yml"
 
 die() { echo "[ERROR] $*" >&2; exit 1; }
 info() { echo "[INFO] $*"; }
 need() { command -v "$1" >/dev/null 2>&1 || die "Missing required command: $1"; }
-
-random_secret() {
-    if command -v openssl >/dev/null 2>&1; then
-        openssl rand -hex 24
-    else
-        od -An -N24 -tx1 /dev/urandom | tr -d ' \n'
-    fi
-}
-
-dotenv_quote() {
+secret() { openssl rand -hex 24; }
+quote() {
     local value="$1"
     value=${value//\\/\\\\}
     value=${value//\"/\\\"}
     printf '"%s"' "$value"
 }
 
-append_env() {
-    local key="$1" value="$2"
-    if grep -qE "^${key}=" "$ENV_FILE" 2>/dev/null; then
-        return 0
-    fi
-    printf '%s=%s\n' "$key" "$(dotenv_quote "$value")" >>"$ENV_FILE"
+wait_http() {
+    local url="$1" key="$2" attempts=120
+    while (( attempts-- > 0 )); do
+        curl -sf --connect-timeout 3 -H "X-Api-Key: $key" "$url" -o /dev/null 2>/dev/null && return 0
+        sleep 2
+    done
+    return 1
 }
 
-write_overlay() {
-    cat >"$COMPOSE_OVERLAY" <<'YAML'
+write_env() {
+    [[ -f "$ENV_FILE" ]] && return 0
+    mkdir -p "$INSTALL_DIR"
+    cat >"$ENV_FILE" <<EOF
+PUID=$(quote "${INFINIDYSK_PUID:-1000}")
+PGID=$(quote "${INFINIDYSK_PGID:-1000}")
+TZ=$(quote "${TZ:-Etc/UTC}")
+CONFIG_DIR=$(quote "$CONFIG_DIR")
+DATA_DIR=$(quote "$DATA_DIR")
+WORK_DIR=$(quote "$WORK_DIR")
+HOST_MOUNT_PARENT=$(quote "$HOST_MOUNT_PARENT")
+RADARR_API_KEY=$(quote "${RADARR_API_KEY:-$(secret)}")
+SONARR_API_KEY=$(quote "${SONARR_API_KEY:-$(secret)}")
+PROWLARR_API_KEY=$(quote "${PROWLARR_API_KEY:-$(secret)}")
+INFINIDYSK_ADMIN_USERNAME=$(quote "${INFINIDYSK_ADMIN_USERNAME:-admin}")
+INFINIDYSK_ADMIN_PASSWORD=$(quote "${INFINIDYSK_ADMIN_PASSWORD:-$(secret)}")
+INFINIDYSK__AUTH__API_KEY=$(quote "${INFINIDYSK__AUTH__API_KEY:-$(secret)}")
+INFINIDYSK__SAB__API_KEY=$(quote "${INFINIDYSK__SAB__API_KEY:-$(secret)}")
+INFINIDYSK_IMAGE=$(quote "${INFINIDYSK_IMAGE:-ghcr.io/infinidysk/infinidysk-next:edge}")
+INFINIDYSK_PROVIDERS_JSON=$(quote "${INFINIDYSK_PROVIDERS_JSON:-[]}")
+SILO_SECRET_KEY=$(quote "${SILO_SECRET_KEY:-$(secret)}")
+SILO_ADMIN_USER=$(quote "${SILO_ADMIN_USER:-admin}")
+SILO_ADMIN_EMAIL=$(quote "${SILO_ADMIN_EMAIL:-admin@media-server.local}")
+SILO_ADMIN_PASS=$(quote "${SILO_ADMIN_PASS:-$(secret)}")
+SILO_IMAGE=$(quote "${SILO_IMAGE:-ghcr.io/silo-server/silo-server:latest}")
+EOF
+    chmod 600 "$ENV_FILE"
+}
+
+write_arr_config() {
+    local service="$1" port="$2" key="$3" branch="$4"
+    mkdir -p "$CONFIG_DIR/$service"
+    [[ -f "$CONFIG_DIR/$service/config.xml" ]] && return 0
+    cat >"$CONFIG_DIR/$service/config.xml" <<EOF
+<Config><LogLevel>info</LogLevel><EnableSsl>False</EnableSsl><Port>${port}</Port><SslPort>9898</SslPort><UrlBase></UrlBase><BindAddress>*</BindAddress><ApiKey>${key}</ApiKey><AuthenticationMethod>Forms</AuthenticationMethod><AuthenticationRequired>DisabledForLocalAddresses</AuthenticationRequired><Branch>${branch}</Branch><InstanceName>${service^}</InstanceName></Config>
+EOF
+    chmod 600 "$CONFIG_DIR/$service/config.xml"
+}
+
+write_compose() {
+    cat >"$COMPOSE_FILE" <<'YAML'
+networks:
+  media-network:
+    driver: bridge
 services:
   infinidysk:
-    image: ${INFINIDYSK_IMAGE:-ghcr.io/infinidysk/infinidysk-next:edge}
+    image: ${INFINIDYSK_IMAGE}
     container_name: infinidysk
     restart: unless-stopped
     networks: [media-network]
-    ports:
-      - "${INFINIDYSK_PORT:-3000}:3000"
+    ports: ["3000:3000"]
     environment:
-      PUID: ${PUID:-1000}
-      PGID: ${PGID:-1000}
-      TZ: ${TZ:-Etc/UTC}
-      INFINIDYSK_ADMIN_USERNAME: ${INFINIDYSK_ADMIN_USERNAME:-admin}
-      INFINIDYSK_ADMIN_PASSWORD: ${INFINIDYSK_ADMIN_PASSWORD:?Set INFINIDYSK_ADMIN_PASSWORD}
-      INFINIDYSK__AUTH__API_KEY: ${INFINIDYSK__AUTH__API_KEY:?Set INFINIDYSK__AUTH__API_KEY}
-      INFINIDYSK__SAB__API_KEY: ${INFINIDYSK__SAB__API_KEY:?Set INFINIDYSK__SAB__API_KEY}
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+      INFINIDYSK_ADMIN_USERNAME: ${INFINIDYSK_ADMIN_USERNAME}
+      INFINIDYSK_ADMIN_PASSWORD: ${INFINIDYSK_ADMIN_PASSWORD}
+      INFINIDYSK__AUTH__API_KEY: ${INFINIDYSK__AUTH__API_KEY}
+      INFINIDYSK__SAB__API_KEY: ${INFINIDYSK__SAB__API_KEY}
       INFINIDYSK__MOUNT__DIR: /mnt/infinidysk
       INFINIDYSK__MOUNT__FUSE: "true"
-      INFINIDYSK__PROVIDERS: ${INFINIDYSK__PROVIDERS:-[]}
-      INFINIDYSK__ARR_INSTANCES: ${INFINIDYSK__ARR_INSTANCES:-[]}
+      INFINIDYSK__PROVIDERS: ${INFINIDYSK_PROVIDERS_JSON}
+      INFINIDYSK__ARR_INSTANCES: '[{"id":"radarr","name":"Radarr","profile":"radarr","url":"http://radarr:7878","api_key":"${RADARR_API_KEY}","enabled":true},{"id":"sonarr","name":"Sonarr","profile":"sonarr","url":"http://sonarr:8989","api_key":"${SONARR_API_KEY}","enabled":true}]'
     volumes:
-      - "${CONFIG_DIR}/infinidysk:/config"
-      - "${INFINIDYSK_HOST_MOUNT_PARENT:-/mnt}:/mnt:rshared"
-      - "/sys/devices/virtual/bdi:/sys/devices/virtual/bdi:rw"
-    devices:
-      - /dev/fuse:/dev/fuse
-    cap_add:
-      - SYS_ADMIN
-    security_opt:
-      - apparmor:unconfined
+      - ${CONFIG_DIR}/infinidysk:/config
+      - ${HOST_MOUNT_PARENT}:/mnt:rshared
+      - /sys/devices/virtual/bdi:/sys/devices/virtual/bdi:rw
+    devices: [/dev/fuse:/dev/fuse]
+    cap_add: [SYS_ADMIN]
+    security_opt: [apparmor:unconfined]
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    restart: unless-stopped
+    networks: [media-network]
+    ports: ["9696:9696"]
+    environment: {PUID: ${PUID}, PGID: ${PGID}, TZ: ${TZ}}
+    volumes: [${CONFIG_DIR}/prowlarr:/config]
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    restart: unless-stopped
+    networks: [media-network]
+    ports: ["7878:7878"]
+    environment: {PUID: ${PUID}, PGID: ${PGID}, TZ: ${TZ}}
+    volumes:
+      - ${CONFIG_DIR}/radarr:/config
+      - ${DATA_DIR}:/data
+      - ${HOST_MOUNT_PARENT}:/mnt:rslave
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    restart: unless-stopped
+    networks: [media-network]
+    ports: ["8989:8989"]
+    environment: {PUID: ${PUID}, PGID: ${PGID}, TZ: ${TZ}}
+    volumes:
+      - ${CONFIG_DIR}/sonarr:/config
+      - ${DATA_DIR}:/data
+      - ${HOST_MOUNT_PARENT}:/mnt:rslave
+  silo:
+    image: ${SILO_IMAGE}
+    container_name: silo
+    restart: unless-stopped
+    stop_grace_period: 2m
+    networks: [media-network]
+    cap_add: [NET_ADMIN]
+    environment:
+      PORT: "8080"
+      JF_PORT: "8096"
+      ABS_PORT: "13378"
+      SECRET_KEY: ${SILO_SECRET_KEY}
+      PUID: "911"
+      PGID: "911"
+      TZ: ${TZ}
+      ENABLE_REDIS: "true"
+      ENABLE_MEILISEARCH: "false"
+      MEDIA_CONTAINER_ROOT: /data/media
+    ports: ["8090:8080", "8097:8096", "13379:13378"]
+    volumes:
+      - ${CONFIG_DIR}/silo:/config
+      - ${DATA_DIR}:/data:ro
+      - ${HOST_MOUNT_PARENT}:/mnt:ro,rslave
+      - ${WORK_DIR}/transcode:/tmp/silo-transcode
+      - ${WORK_DIR}/download-artifacts:/tmp/silo-download-artifacts
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/v1/health >/dev/null || curl -fsS http://localhost:3000/api/v1/health >/dev/null"]
-      interval: 30s
-      timeout: 10s
-      retries: 10
-      start_period: 60s
-    depends_on:
-      decypharr:
-        condition: service_started
+      test: [CMD, curl, -fsS, http://localhost:8080/api/v1/ready]
+      interval: 15s
+      timeout: 5s
+      start_period: 20m
+      retries: 3
 YAML
 }
 
-add_compose_file() {
-    local current separator
-    current="$(grep '^COMPOSE_FILE=' "$ENV_FILE" | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'")"
-    current="${current:-docker-compose.yml}"
-    case ":$current:" in
-        *":docker-compose.infinidysk.yml:"*) return 0 ;;
-    esac
-    separator=':'
-    if grep -q '^COMPOSE_PATH_SEPARATOR=' "$ENV_FILE"; then
-        separator="$(grep '^COMPOSE_PATH_SEPARATOR=' "$ENV_FILE" | cut -d= -f2- | tr -d '"' | tr -d "'")"
-    fi
-    current="${current}${separator}docker-compose.infinidysk.yml"
-    sed -i '/^COMPOSE_FILE=/d' "$ENV_FILE"
-    printf 'COMPOSE_FILE=%s\n' "$(dotenv_quote "$current")" >>"$ENV_FILE"
+arr_client() {
+    local url="$1" key="$2" field="$3" category="$4" existing payload
+    existing="$(curl -sf -H "X-Api-Key: $key" "$url/api/v3/downloadclient" 2>/dev/null || true)"
+    echo "$existing" | jq -e '.[] | select(.name == "InfiniDysk")' >/dev/null 2>&1 && return 0
+    payload="$(jq -cn --arg field "$field" --arg category "$category" --arg key "$INFINIDYSK_SAB_KEY" '{name:"InfiniDysk",implementation:"Sabnzbd",configContract:"SabnzbdSettings",protocol:"usenet",enable:true,priority:1,removeCompletedDownloads:true,removeFailedDownloads:true,fields:[{name:"host",value:"infinidysk"},{name:"port",value:3000},{name:"useSsl",value:false},{name:"urlBase",value:"/api/v1/sabnzbd"},{name:"apiKey",value:$key},{name:"username",value:""},{name:"password",value:""},{name:$field,value:$category}],tags:[]}')"
+    curl -sf -X POST -H 'Content-Type: application/json' -H "X-Api-Key: $key" "$url/api/v3/downloadclient?forceSave=true" -d "$payload" -o /dev/null
 }
 
-configure_arr_client() {
-    local name="$1" url="$2" key="$3" category_field="$4" category="$5"
-    local existing payload
-    existing="$(curl -sf --connect-timeout 5 -H "X-Api-Key: $key" "$url/api/v3/downloadclient" 2>/dev/null || true)"
-    if echo "$existing" | jq -e '.[] | select(.name == "InfiniDysk")' >/dev/null 2>&1; then
-        info "$name already has the InfiniDysk download client."
-        return 0
+prowlarr_apps() {
+    local key="$1" existing
+    existing="$(curl -sf -H "X-Api-Key: $key" http://127.0.0.1:9696/api/v1/applications 2>/dev/null || true)"
+    if ! echo "$existing" | jq -e '.[] | select(.name == "Radarr")' >/dev/null 2>&1; then
+        curl -sf -X POST -H 'Content-Type: application/json' -H "X-Api-Key: $key" 'http://127.0.0.1:9696/api/v1/applications?forceSave=true' -d "$(jq -cn --arg k "$RADARR_KEY" '{name:"Radarr",implementation:"Radarr",configContract:"RadarrSettings",syncLevel:"fullSync",fields:[{name:"prowlarrUrl",value:"http://prowlarr:9696"},{name:"baseUrl",value:"http://radarr:7878"},{name:"apiKey",value:$k},{name:"syncCategories",value:[2000,2010,2020,2030,2040,2045,2050,2060,2070,2080]}],tags:[]}')" -o /dev/null
     fi
-    payload="$(jq -cn --arg category_field "$category_field" --arg category "$category" --arg key "$INFINIDYSK__SAB__API_KEY" \
-        '{name:"InfiniDysk",implementation:"Sabnzbd",configContract:"SabnzbdSettings",protocol:"usenet",enable:true,priority:1,removeCompletedDownloads:true,removeFailedDownloads:true,fields:[{name:"host",value:"infinidysk"},{name:"port",value:3000},{name:"useSsl",value:false},{name:"urlBase",value:"/api/v1/sabnzbd"},{name:"apiKey",value:$key},{name:"username",value:""},{name:"password",value:""},{name:$category_field,value:$category},{name:"removeCompletedDownloads",value:true},{name:"removeFailedDownloads",value:true}],tags:[]}')"
-    curl -sf --connect-timeout 5 -X POST -H 'Content-Type: application/json' -H "X-Api-Key: $key" \
-        "$url/api/v3/downloadclient?forceSave=true" -d "$payload" -o /dev/null ||
-        die "Could not add InfiniDysk to $name. Check its API and container health."
-    info "Added InfiniDysk to $name."
+    if ! echo "$existing" | jq -e '.[] | select(.name == "Sonarr")' >/dev/null 2>&1; then
+        curl -sf -X POST -H 'Content-Type: application/json' -H "X-Api-Key: $key" 'http://127.0.0.1:9696/api/v1/applications?forceSave=true' -d "$(jq -cn --arg k "$SONARR_KEY" '{name:"Sonarr",implementation:"Sonarr",configContract:"SonarrSettings",syncLevel:"fullSync",fields:[{name:"prowlarrUrl",value:"http://prowlarr:9696"},{name:"baseUrl",value:"http://sonarr:8989"},{name:"apiKey",value:$k},{name:"syncCategories",value:[5000,5010,5020,5030,5040,5045,5050,5060,5070,5080]}],tags:[]}')" -o /dev/null
+    fi
+}
+
+configure_silo() {
+    local base=http://127.0.0.1:8090 status needs token body response code libraries elapsed=0
+    while (( elapsed < 1200 )); do
+        curl -sf "$base/api/v1/ready" -o /dev/null 2>/dev/null && break
+        sleep 3; elapsed=$((elapsed + 3))
+    done
+    (( elapsed < 1200 )) || die "Silo did not become ready. Check docker compose logs silo."
+    status="$(curl -sf "$base/api/v2/system/setup")"
+    needs="$(echo "$status" | jq -r '.needs_setup // .needsSetup // false')"
+    if [[ "$needs" == true ]]; then
+        body="$(jq -cn --arg u "$SILO_USER" --arg e "$SILO_EMAIL" --arg p "$SILO_PASS" '{username:$u,email:$e,password:$p,create_default_profile:true}')"
+        response="$(curl -sS -H 'Content-Type: application/json' -X POST "$base/api/v2/auth/setup" -d "$body" -w $'\n%{http_code}')"
+        code="${response##*$'\n'}"; token="$(echo "${response%$'\n'*}" | jq -r '.access_token // empty')"
+        [[ "$code" == 201 && -n "$token" ]] || die "Silo admin setup failed with HTTP $code"
+    else
+        body="$(jq -cn --arg u "$SILO_USER" --arg p "$SILO_PASS" '{username:$u,password:$p}')"
+        response="$(curl -sS -H 'Content-Type: application/json' -X POST "$base/api/v2/auth/login" -d "$body" -w $'\n%{http_code}')"
+        token="$(echo "${response%$'\n'*}" | jq -r '.access_token // empty')"
+        [[ -n "$token" ]] || die "Silo login failed. Check the credentials in $ENV_FILE."
+    fi
+    libraries="$(curl -sf -H "Authorization: Bearer $token" "$base/api/v2/libraries")"
+    for entry in 'movies|Movies|/data/media/movies' 'series|TV Shows|/data/media/tv'; do
+        IFS='|' read -r type name path <<<"$entry"
+        if ! echo "$libraries" | jq -e --arg type "$type" --arg path "$path" '.items[]? | select(.type == $type and ((.paths // []) | index($path) != null))' >/dev/null; then
+            curl -sf -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $token" "$base/api/v2/libraries" -d "$(jq -cn --arg type "$type" --arg name "$name" --arg path "$path" '{paths:[$path],type:$type,name:$name,metadata_language:"en",realtime_monitoring:true}')" -o /dev/null
+        fi
+    done
 }
 
 main() {
-    need docker
-    need curl
-    need jq
+    need docker; need curl; need jq; need openssl
     docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is required."
-
-    if [[ ! -f "$ENV_FILE" ]]; then
-        [[ -n "${TORBOX_API_KEY:-}" ]] || die "Set TORBOX_API_KEY before creating a fresh installation."
-        info "Creating the base Radarr, Sonarr, Prowlarr and Silo installation."
-        TORBOX_MEDIA_SERVER=silo TORBOX_ENABLE_SILO=true TORBOX_SILO_GPU="${TORBOX_SILO_GPU:-dri}" \
-            bash "$SCRIPT_DIR/setup-fixed.sh" --yes
-    fi
-    [[ -f "$ENV_FILE" ]] || die "No installed .env found at $ENV_FILE."
-    INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd)"
-    ENV_FILE="$INSTALL_DIR/.env"
-    COMPOSE_OVERLAY="$INSTALL_DIR/docker-compose.infinidysk.yml"
-
-    mkdir -p "$INSTALL_DIR/configs/infinidysk"
-    append_env INFINIDYSK_ADMIN_USERNAME "${INFINIDYSK_ADMIN_USERNAME:-admin}"
-    append_env INFINIDYSK_ADMIN_PASSWORD "${INFINIDYSK_ADMIN_PASSWORD:-$(random_secret)}"
-    append_env INFINIDYSK__AUTH__API_KEY "${INFINIDYSK__AUTH__API_KEY:-$(random_secret)}"
-    append_env INFINIDYSK__SAB__API_KEY "${INFINIDYSK__SAB__API_KEY:-$(random_secret)}"
-    append_env INFINIDYSK_HOST_MOUNT_PARENT "${INFINIDYSK_HOST_MOUNT_PARENT:-/mnt}"
-    if [[ -n "${INFINIDYSK_PROVIDERS_JSON:-}" ]]; then
-        printf '%s' "$INFINIDYSK_PROVIDERS_JSON" | jq -e 'type == "array"' >/dev/null || die "INFINIDYSK_PROVIDERS_JSON must be a JSON array."
-        append_env INFINIDYSK__PROVIDERS "$INFINIDYSK_PROVIDERS_JSON"
-    fi
-    local radarr_key sonarr_key arr_instances
-    radarr_key="$(grep '^RADARR_API_KEY=' "$ENV_FILE" | cut -d= -f2- | tr -d '"' | tr -d "'")"
-    sonarr_key="$(grep '^SONARR_API_KEY=' "$ENV_FILE" | cut -d= -f2- | tr -d '"' | tr -d "'")"
-    arr_instances="$(jq -cn --arg rkey "$radarr_key" --arg skey "$sonarr_key" \
-        '[{id:"radarr",name:"Radarr",profile:"radarr",url:"http://radarr:7878",api_key:$rkey,enabled:true},{id:"sonarr",name:"Sonarr",profile:"sonarr",url:"http://sonarr:8989",api_key:$skey,enabled:true}]')"
-    append_env INFINIDYSK__ARR_INSTANCES "$arr_instances"
-    # Read the generated values back from the private .env before using them
-    # for the Arr API calls. This also preserves values from an earlier run.
-    INFINIDYSK__SAB__API_KEY="$(grep '^INFINIDYSK__SAB__API_KEY=' "$ENV_FILE" | cut -d= -f2- | tr -d '"')"
-    write_overlay
-    add_compose_file
-
-    info "Validating and starting the complete stack."
-    (cd "$INSTALL_DIR" && docker compose --env-file "$ENV_FILE" config -q)
-    (cd "$INSTALL_DIR" && docker compose --env-file "$ENV_FILE" up -d --build)
-    info "Waiting for InfiniDysk."
-    (cd "$INSTALL_DIR" && docker compose --env-file "$ENV_FILE" up -d --wait infinidysk) || true
-
-    [[ -n "$radarr_key" ]] && configure_arr_client Radarr http://127.0.0.1:7878 "$radarr_key" movieCategory radarr || true
-    [[ -n "$sonarr_key" ]] && configure_arr_client Sonarr http://127.0.0.1:8989 "$sonarr_key" tvCategory sonarr || true
-
-    echo ""
-    echo "InfiniDysk installation complete."
-    echo "UI: http://SERVER-IP:${INFINIDYSK_PORT:-3000}"
-    echo "InfiniDysk config: $INSTALL_DIR/configs/infinidysk"
-    if [[ -z "${INFINIDYSK_PROVIDERS_JSON:-}" ]]; then
-        echo "Add your Usenet providers in the InfiniDysk UI before testing downloads."
-    fi
+    mkdir -p "$CONFIG_DIR"/{radarr,sonarr,prowlarr,silo,infinidysk} "$DATA_DIR"/{media/{movies,tv},downloads} "$WORK_DIR"/{transcode,download-artifacts}
+    write_env
+    set -a; source "$ENV_FILE"; set +a
+    RADARR_KEY="$RADARR_API_KEY"; SONARR_KEY="$SONARR_API_KEY"; PROWLARR_KEY="$PROWLARR_API_KEY"; INFINIDYSK_SAB_KEY="$INFINIDYSK__SAB__API_KEY"
+    SILO_USER="$SILO_ADMIN_USER"; SILO_EMAIL="$SILO_ADMIN_EMAIL"; SILO_PASS="$SILO_ADMIN_PASS"
+    write_arr_config radarr 7878 "$RADARR_KEY" master
+    write_arr_config sonarr 8989 "$SONARR_KEY" main
+    write_arr_config prowlarr 9696 "$PROWLARR_KEY" develop
+    write_compose
+    (cd "$INSTALL_DIR" && docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config -q)
+    (cd "$INSTALL_DIR" && docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d)
+    wait_http http://127.0.0.1:7878/api/v3/system/status "$RADARR_KEY" || die "Radarr did not become ready."
+    wait_http http://127.0.0.1:8989/api/v3/system/status "$SONARR_KEY" || die "Sonarr did not become ready."
+    wait_http http://127.0.0.1:9696/api/v1/system/status "$PROWLARR_KEY" || die "Prowlarr did not become ready."
+    arr_client http://127.0.0.1:7878 "$RADARR_KEY" movieCategory radarr
+    arr_client http://127.0.0.1:8989 "$SONARR_KEY" tvCategory sonarr
+    prowlarr_apps "$PROWLARR_KEY"
+    configure_silo
+    echo "Standalone installation complete."
+    echo "Radarr http://SERVER-IP:7878 | Sonarr http://SERVER-IP:8989 | Prowlarr http://SERVER-IP:9696"
+    echo "InfiniDysk http://SERVER-IP:3000 | Silo http://SERVER-IP:8090"
+    echo "Credentials are stored in $ENV_FILE"
 }
-
 main "$@"
