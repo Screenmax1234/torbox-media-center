@@ -131,7 +131,8 @@ services:
       - ${CONFIG_DIR}/infinidysk:/config
       - ${HOST_MOUNT_PARENT}:/mnt:rshared
       - /sys/devices/virtual/bdi:/sys/devices/virtual/bdi:rw
-    devices: [/dev/fuse:/dev/fuse]
+    devices:
+      - "/dev/fuse:/dev/fuse"
     cap_add: [SYS_ADMIN]
     security_opt: [apparmor:unconfined]
   prowlarr:
@@ -141,7 +142,8 @@ services:
     networks: [media-network]
     ports: ["9696:9696"]
     environment: {PUID: ${PUID}, PGID: ${PGID}, TZ: ${TZ}}
-    volumes: [${CONFIG_DIR}/prowlarr:/config]
+    volumes:
+      - "${CONFIG_DIR}/prowlarr:/config"
   radarr:
     image: lscr.io/linuxserver/radarr:latest
     container_name: radarr
@@ -201,7 +203,7 @@ services:
       - ${WORK_DIR}/transcode:/tmp/silo-transcode
       - ${WORK_DIR}/download-artifacts:/tmp/silo-download-artifacts
     healthcheck:
-      test: [CMD, curl, -fsS, http://localhost:8080/api/v1/ready]
+      test: [CMD, curl, -fsS, "http://localhost:8080/api/v1/ready"]
       interval: 15s
       timeout: 5s
       start_period: 20m
