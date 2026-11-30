@@ -128,9 +128,9 @@ services:
       INFINIDYSK__PROVIDERS: ${INFINIDYSK_PROVIDERS_JSON}
       INFINIDYSK__ARR_INSTANCES: '[{"id":"radarr","name":"Radarr","profile":"radarr","url":"http://radarr:7878","api_key":"${RADARR_API_KEY}","enabled":true},{"id":"sonarr","name":"Sonarr","profile":"sonarr","url":"http://sonarr:8989","api_key":"${SONARR_API_KEY}","enabled":true}]'
     volumes:
-      - ${CONFIG_DIR}/infinidysk:/config
-      - ${HOST_MOUNT_PARENT}:/mnt:rshared
-      - /sys/devices/virtual/bdi:/sys/devices/virtual/bdi:rw
+      - "${CONFIG_DIR}/infinidysk:/config"
+      - "${HOST_MOUNT_PARENT}:/mnt:rshared"
+      - "/sys/devices/virtual/bdi:/sys/devices/virtual/bdi:rw"
     devices:
       - "/dev/fuse:/dev/fuse"
     cap_add: [SYS_ADMIN]
@@ -141,7 +141,10 @@ services:
     restart: unless-stopped
     networks: [media-network]
     ports: ["9696:9696"]
-    environment: {PUID: ${PUID}, PGID: ${PGID}, TZ: ${TZ}}
+    environment:
+      PUID: "${PUID}"
+      PGID: "${PGID}"
+      TZ: "${TZ}"
     volumes:
       - "${CONFIG_DIR}/prowlarr:/config"
   radarr:
@@ -150,33 +153,42 @@ services:
     restart: unless-stopped
     networks: [media-network]
     ports: ["7878:7878"]
-    environment: {PUID: ${PUID}, PGID: ${PGID}, TZ: ${TZ}}
+    environment:
+      PUID: "${PUID}"
+      PGID: "${PGID}"
+      TZ: "${TZ}"
     volumes:
-      - ${CONFIG_DIR}/radarr:/config
-      - ${DATA_DIR}:/data
-      - ${HOST_MOUNT_PARENT}:/mnt:rslave
+      - "${CONFIG_DIR}/radarr:/config"
+      - "${DATA_DIR}:/data"
+      - "${HOST_MOUNT_PARENT}:/mnt:rslave"
   sonarr:
     image: lscr.io/linuxserver/sonarr:latest
     container_name: sonarr
     restart: unless-stopped
     networks: [media-network]
     ports: ["8989:8989"]
-    environment: {PUID: ${PUID}, PGID: ${PGID}, TZ: ${TZ}}
+    environment:
+      PUID: "${PUID}"
+      PGID: "${PGID}"
+      TZ: "${TZ}"
     volumes:
-      - ${CONFIG_DIR}/sonarr:/config
-      - ${DATA_DIR}:/data
-      - ${HOST_MOUNT_PARENT}:/mnt:rslave
+      - "${CONFIG_DIR}/sonarr:/config"
+      - "${DATA_DIR}:/data"
+      - "${HOST_MOUNT_PARENT}:/mnt:rslave"
   bazarr:
     image: lscr.io/linuxserver/bazarr:latest
     container_name: bazarr
     restart: unless-stopped
     networks: [media-network]
     ports: ["6767:6767"]
-    environment: {PUID: ${PUID}, PGID: ${PGID}, TZ: ${TZ}}
+    environment:
+      PUID: "${PUID}"
+      PGID: "${PGID}"
+      TZ: "${TZ}"
     volumes:
-      - ${CONFIG_DIR}/bazarr:/config
-      - ${DATA_DIR}:/data
-      - ${HOST_MOUNT_PARENT}:/mnt:rslave
+      - "${CONFIG_DIR}/bazarr:/config"
+      - "${DATA_DIR}:/data"
+      - "${HOST_MOUNT_PARENT}:/mnt:rslave"
   silo:
     image: ${SILO_IMAGE}
     container_name: silo
@@ -197,11 +209,11 @@ services:
       MEDIA_CONTAINER_ROOT: /data/media
     ports: ["8090:8080", "8097:8096", "13379:13378"]
     volumes:
-      - ${CONFIG_DIR}/silo:/config
-      - ${DATA_DIR}:/data:ro
-      - ${HOST_MOUNT_PARENT}:/mnt:ro,rslave
-      - ${WORK_DIR}/transcode:/tmp/silo-transcode
-      - ${WORK_DIR}/download-artifacts:/tmp/silo-download-artifacts
+      - "${CONFIG_DIR}/silo:/config"
+      - "${DATA_DIR}:/data:ro"
+      - "${HOST_MOUNT_PARENT}:/mnt:ro,rslave"
+      - "${WORK_DIR}/transcode:/tmp/silo-transcode"
+      - "${WORK_DIR}/download-artifacts:/tmp/silo-download-artifacts"
     healthcheck:
       test: [CMD, curl, -fsS, "http://localhost:8080/api/v1/ready"]
       interval: 15s
