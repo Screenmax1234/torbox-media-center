@@ -48,6 +48,7 @@ HOST_MOUNT_PARENT=$(quote "$HOST_MOUNT_PARENT")
 RADARR_API_KEY=$(quote "${RADARR_API_KEY:-$(secret)}")
 SONARR_API_KEY=$(quote "${SONARR_API_KEY:-$(secret)}")
 PROWLARR_API_KEY=$(quote "${PROWLARR_API_KEY:-$(secret)}")
+BAZARR_API_KEY=$(quote "${BAZARR_API_KEY:-$(secret)}")
 INFINIDYSK_ADMIN_USERNAME=$(quote "${INFINIDYSK_ADMIN_USERNAME:-admin}")
 INFINIDYSK_ADMIN_PASSWORD=$(quote "${INFINIDYSK_ADMIN_PASSWORD:-$(secret)}")
 INFINIDYSK__AUTH__API_KEY=$(quote "${INFINIDYSK__AUTH__API_KEY:-$(secret)}")
@@ -71,6 +72,35 @@ write_arr_config() {
 <Config><LogLevel>info</LogLevel><EnableSsl>False</EnableSsl><Port>${port}</Port><SslPort>9898</SslPort><UrlBase></UrlBase><BindAddress>*</BindAddress><ApiKey>${key}</ApiKey><AuthenticationMethod>Forms</AuthenticationMethod><AuthenticationRequired>DisabledForLocalAddresses</AuthenticationRequired><Branch>${branch}</Branch><InstanceName>${service^}</InstanceName></Config>
 EOF
     chmod 600 "$CONFIG_DIR/$service/config.xml"
+}
+
+write_bazarr_config() {
+    mkdir -p "$CONFIG_DIR/bazarr"
+    [[ -f "$CONFIG_DIR/bazarr/config.yaml" ]] && return 0
+    cat >"$CONFIG_DIR/bazarr/config.yaml" <<EOF
+general:
+  ip: "*"
+  port: 6767
+  use_sonarr: true
+  use_radarr: true
+  path_mappings: []
+  path_mappings_movie: []
+auth:
+  apikey: "${BAZARR_API_KEY}"
+sonarr:
+  ip: "sonarr"
+  port: 8989
+  base_url: "/"
+  ssl: false
+  apikey: "${SONARR_API_KEY}"
+radarr:
+  ip: "radarr"
+  port: 7878
+  base_url: "/"
+  ssl: false
+  apikey: "${RADARR_API_KEY}"
+EOF
+    chmod 600 "$CONFIG_DIR/bazarr/config.yaml"
 }
 
 write_compose() {
@@ -134,6 +164,17 @@ services:
       - ${CONFIG_DIR}/sonarr:/config
       - ${DATA_DIR}:/data
       - ${HOST_MOUNT_PARENT}:/mnt:rslave
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    restart: unless-stopped
+    networks: [media-network]
+    ports: ["6767:6767"]
+    environment: {PUID: ${PUID}, PGID: ${PGID}, TZ: ${TZ}}
+    volumes:
+      - ${CONFIG_DIR}/bazarr:/config
+      - ${DATA_DIR}:/data
+      - ${HOST_MOUNT_PARENT}:/mnt:rslave
   silo:
     image: ${SILO_IMAGE}
     container_name: silo
@@ -166,6 +207,28 @@ services:
       start_period: 20m
       retries: 3
 YAML
+}
+
+configure_bazarr() {
+    local elapsed=0
+    while (( elapsed < 120 )); do
+        curl -sf -H "X-API-KEY: $BAZARR_KEY" "http://127.0.0.1:6767/api/system/status?apikey=$BAZARR_KEY" -o /dev/null 2>/dev/null && break
+        sleep 3; elapsed=$((elapsed + 3))
+    done
+    (( elapsed < 120 )) || die "Bazarr did not become ready."
+    curl -sf -X POST -H "X-API-KEY: $BAZARR_KEY" "http://127.0.0.1:6767/api/system/settings?apikey=$BAZARR_KEY" \
+        --data-urlencode 'settings-general-use_sonarr=true' \
+        --data-urlencode 'settings-general-use_radarr=true' \
+        --data-urlencode 'settings-sonarr-ip=sonarr' \
+        --data-urlencode 'settings-sonarr-port=8989' \
+        --data-urlencode 'settings-sonarr-base_url=/' \
+        --data-urlencode 'settings-sonarr-ssl=false' \
+        --data-urlencode "settings-sonarr-apikey=$SONARR_KEY" \
+        --data-urlencode 'settings-radarr-ip=radarr' \
+        --data-urlencode 'settings-radarr-port=7878' \
+        --data-urlencode 'settings-radarr-base_url=/' \
+        --data-urlencode 'settings-radarr-ssl=false' \
+        --data-urlencode "settings-radarr-apikey=$RADARR_KEY" -o /dev/null
 }
 
 arr_client() {
@@ -219,7 +282,7 @@ configure_silo() {
 main() {
     need docker; need curl; need jq; need openssl
     docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is required."
-    mkdir -p "$CONFIG_DIR"/{radarr,sonarr,prowlarr,silo,infinidysk} "$DATA_DIR"/{media/{movies,tv},downloads} "$WORK_DIR"/{transcode,download-artifacts}
+    mkdir -p "$CONFIG_DIR"/{radarr,sonarr,prowlarr,bazarr,silo,infinidysk} "$DATA_DIR"/{media/{movies,tv},downloads} "$WORK_DIR"/{transcode,download-artifacts}
     write_env
     set -a; source "$ENV_FILE"; set +a
     RADARR_KEY="$RADARR_API_KEY"; SONARR_KEY="$SONARR_API_KEY"; PROWLARR_KEY="$PROWLARR_API_KEY"; INFINIDYSK_SAB_KEY="$INFINIDYSK__SAB__API_KEY"
@@ -227,15 +290,18 @@ main() {
     write_arr_config radarr 7878 "$RADARR_KEY" master
     write_arr_config sonarr 8989 "$SONARR_KEY" main
     write_arr_config prowlarr 9696 "$PROWLARR_KEY" develop
+    write_bazarr_config
     write_compose
     (cd "$INSTALL_DIR" && docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config -q)
     (cd "$INSTALL_DIR" && docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d)
     wait_http http://127.0.0.1:7878/api/v3/system/status "$RADARR_KEY" || die "Radarr did not become ready."
     wait_http http://127.0.0.1:8989/api/v3/system/status "$SONARR_KEY" || die "Sonarr did not become ready."
     wait_http http://127.0.0.1:9696/api/v1/system/status "$PROWLARR_KEY" || die "Prowlarr did not become ready."
+    BAZARR_KEY="$BAZARR_API_KEY"
     arr_client http://127.0.0.1:7878 "$RADARR_KEY" movieCategory radarr
     arr_client http://127.0.0.1:8989 "$SONARR_KEY" tvCategory sonarr
     prowlarr_apps "$PROWLARR_KEY"
+    configure_bazarr
     configure_silo
     echo "Standalone installation complete."
     echo "Radarr http://SERVER-IP:7878 | Sonarr http://SERVER-IP:8989 | Prowlarr http://SERVER-IP:9696"
